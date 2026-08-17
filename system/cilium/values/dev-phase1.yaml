@@ -1,0 +1,54 @@
+# PHASE 1 — Cilium chained behind the AWS VPC CNI.
+#
+# The cluster boots on the VPC CNI because a node with no CNI never reaches
+# Ready, and nothing can install Cilium until something is schedulable
+# (platform-infra ADR-0004). Cilium chains behind it: AWS keeps doing IP
+# allocation and routing, Cilium adds identity and policy on top.
+#
+# WHAT PHASE 1 GIVES YOU
+#   - Cilium identities and L3/L4 NetworkPolicy / CiliumNetworkPolicy
+#   - Hubble flow observability at L3/L4
+#   - A cluster that comes up from `terraform apply` with no manual step
+#
+# WHAT IT DOES NOT GIVE YOU
+#   - Layer 7 policy. Cilium's own AWS chaining guide lists L7 Policy as
+#     unsupported in aws-cni chaining mode, so the HTTP-aware rules that make
+#     CiliumNetworkPolicy interesting are unavailable here. Same for IPsec
+#     transparent encryption.
+#   - kube-proxy replacement — incompatible with chaining mode.
+#   - Gateway API and GAMMA, which require kube-proxy replacement.
+#     THERE IS NO SERVICE MESH IN PHASE 1.
+#
+# Phase 1 is a bootstrap position, not a destination. Everything in the second
+# list arrives at the cutover.
+#
+# Cutover: docs/adr/0004-cilium-two-phase-cutover.md
+#
+# Flags below match the upstream guide at
+# https://docs.cilium.io/en/stable/installation/cni-chaining-aws-cni/
+# deliberately — this is the one configuration this mode is tested in, and
+# improvising here produces failures that look like application bugs.
+
+cni:
+  chainingMode: aws-cni
+  # The decisive flag. `exclusive: true` makes Cilium take sole ownership of
+  # /etc/cni/net.d and delete the VPC CNI's config, which in this phase strands
+  # every already-running pod.
+  exclusive: false
+
+# AWS owns routing and NAT in this mode. Cilium masquerading on top would
+# double-NAT pod egress and break return traffic.
+enableIPv4Masquerade: false
+routingMode: native
+
+# kube-proxy stays, installed as an EKS addon by platform-infra.
+kubeProxyReplacement: false
+
+# Requires kube-proxy replacement. Off until phase 2.
+gatewayAPI:
+  enabled: false
+
+# IPAM is deliberately not set. The VPC CNI allocates addresses in chaining
+# mode, so the chart default is inert here — and overriding it to something that
+# looks more correct is how people end up with an operator trying to allocate
+# pod CIDRs nothing will ever use.

@@ -1,0 +1,94 @@
+# ArgoCD values. Kept deliberately small — this is the component that installs
+# everything else, so its own configuration should be boring.
+
+global:
+  # Every ArgoCD component lands on the system node group, which is tainted.
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+
+crds:
+  install: true
+  # Deleting the CRDs would delete every Application in the cluster, including
+  # this one. Keep them on uninstall.
+  keep: true
+
+configs:
+  cm:
+    # Applications live only in the argocd namespace. The alternative — apps in
+    # any namespace — widens who can create an Application, and an Application
+    # is a request for ArgoCD to apply arbitrary manifests with its own
+    # permissions. That is a privilege escalation path, so it stays off.
+    application.instanceLabelKey: argocd.argoproj.io/instance
+    # Cilium's CRDs report health through conditions ArgoCD does not know how to
+    # read, so a healthy CiliumNetworkPolicy otherwise shows Progressing forever.
+    resource.customizations.health.cilium.io_CiliumNetworkPolicy: |
+      hs = {}
+      hs.status = "Healthy"
+      hs.message = "CiliumNetworkPolicy has no aggregate status field"
+      return hs
+
+  params:
+    # No TLS on the server itself. Termination happens at the Gateway once the
+    # mesh is up; until then access is via port-forward.
+    server.insecure: true
+
+  rbac:
+    # Read-only by default. Anyone who should be able to sync is named
+    # explicitly rather than inheriting it.
+    policy.default: role:readonly
+    scopes: "[groups]"
+
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+repoServer:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      # The repo server renders Helm charts and kustomize builds. Chart
+      # rendering is the memory-hungry part and OOMs here surface as
+      # "ComparisonError: rpc error" on unrelated Applications.
+      memory: 1Gi
+
+server:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  # No ingress or LoadBalancer yet — reach it with:
+  #   kubectl -n argocd port-forward svc/argocd-server 8080:80
+  service:
+    type: ClusterIP
+
+applicationSet:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+notifications:
+  # Nothing to notify yet. Off rather than installed-and-idle.
+  enabled: false
+
+dex:
+  # No OIDC provider wired up. Turning Dex off removes a component with no
+  # configuration behind it; SSO is a later, deliberate addition.
+  enabled: false

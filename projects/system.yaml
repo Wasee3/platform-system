@@ -1,0 +1,49 @@
+# ---------------------------------------------------------------------------
+# The "system" project: cluster-critical components.
+#
+# Broad permissions, narrow source. Everything here can create cluster-scoped
+# resources, because a CNI, an admission webhook and a CRD-bearing operator all
+# need to. What constrains it is `sourceRepos`: those permissions are reachable
+# only from this repository, which is behind CODEOWNERS review.
+#
+# The counterpart is projects/apps.yaml, which inverts both.
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: system
+  namespace: argocd
+  # Without this finalizer, deleting the project orphans its Applications.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Cluster-critical platform components. Platform team only.
+
+  # The single most important line in this file. Cluster-admin-equivalent
+  # permissions below are reachable only from this one repository.
+  sourceRepos:
+    - https://github.com/Wasee3/platform-system.git
+    # Upstream chart repositories referenced by multi-source Applications.
+    - https://helm.cilium.io
+    - https://argoproj.github.io/argo-helm
+    - https://charts.external-secrets.io
+    - https://github.com/kubernetes-sigs/gateway-api
+
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: '*'
+
+  clusterResourceWhitelist:
+    - group: '*'
+      kind: '*'
+
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'
+
+  # Deletion of a system component should be a deliberate, reviewed act rather
+  # than a side effect of deleting an Application. Combined with prune being off
+  # on every Application in this project, removing something from git leaves it
+  # running and reports OutOfSync — which is the correct alarm, not a failure.
+  orphanedResources:
+    warn: true

@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------------------
+# The seam between the two repositories — wave 10.
+#
+# platform-system brings the cluster up, then registers the workload repository
+# under the RESTRICTED `apps` project. This is the only place the two repos meet,
+# and it is one file, which is the point: the coupling is a single reviewable
+# reference rather than a shared directory tree.
+#
+# Note the project. Everything above this file runs under `system`, which can
+# create cluster-scoped resources. Everything reached through this file runs
+# under `apps`, which cannot. An app team merging a ClusterRole into
+# platform-apps gets a sync failure, not a privilege escalation.
+#
+# See docs/adr/0001-system-apps-repo-split.md
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-apps
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  # NOT `system`. This is the whole mechanism.
+  project: apps
+
+  source:
+    repoURL: https://github.com/Wasee3/platform-apps.git
+    targetRevision: main
+    path: apps
+    directory:
+      recurse: true
+      # Child Applications only; values files and raw manifests in that repo are
+      # rendered by the Applications, not applied directly by this one.
+      include: '*/app.yaml'
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      # Workloads are prunable — that is the difference in posture between this
+      # repo and the apps repo. Deleting an app's directory should remove it.
+      prune: true
+    syncOptions:
+      - CreateNamespace=false
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

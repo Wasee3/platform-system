@@ -1,0 +1,58 @@
+# ---------------------------------------------------------------------------
+# Gateway API CRDs — wave -100, the first thing that exists.
+#
+# Cilium's Gateway API controller watches these types at startup. If the CRDs
+# are absent it does not degrade gracefully; the operator logs a missing-resource
+# error and backs off, and the GatewayClass never reports Accepted.
+#
+# Sourced from the upstream repository at a tag rather than vendored, so the
+# version is a one-line bump and diffable against upstream.
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gateway-api-crds
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  source:
+    repoURL: https://github.com/kubernetes-sigs/gateway-api
+    # Pinned to the version Cilium 1.20.0 documents support for. Gateway API
+    # graduates fields between releases; a floating ref here means Cilium
+    # silently ignoring a field it does not yet understand.
+    targetRevision: v1.6.1
+    path: config/crd/standard
+    directory:
+      recurse: false
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      # Never. Pruning these takes every Gateway and HTTPRoute in the cluster
+      # with them, and Cilium tears down the corresponding Envoy config.
+      prune: false
+    syncOptions:
+      # Mandatory, not an optimisation. These CRDs carry very large OpenAPI
+      # schemas and exceed the 262144-byte limit on the
+      # kubectl.kubernetes.io/last-applied-configuration annotation that a
+      # client-side apply writes. Without server-side apply the sync fails with
+      # "metadata.annotations: Too long" and no CRD is installed at all.
+      - ServerSideApply=true
+      - CreateNamespace=false
+
+  ignoreDifferences:
+    # The CRD controller and the API server both write to status; a converged
+    # CRD otherwise shows permanently OutOfSync.
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      jsonPointers:
+        - /status

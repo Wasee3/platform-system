@@ -1,0 +1,55 @@
+# ---------------------------------------------------------------------------
+# The handoff consumers — wave -40.
+#
+# Separated from the External Secrets Application above because they are
+# different kinds of thing on different schedules: that one installs an
+# operator and changes when the chart is bumped; this one declares what this
+# cluster reads out of SSM and changes whenever platform-infra publishes
+# something new.
+#
+# It also has to be a later wave. A ClusterSecretStore applied before the ESO
+# CRDs exist fails the sync with "no matches for kind", and ArgoCD retries the
+# whole Application rather than just the one resource.
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: handoff
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-40"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  source:
+    repoURL: https://github.com/Wasee3/platform-system.git
+    targetRevision: main
+    path: system/handoff/manifests
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      # Safe to prune here, unlike the components above: these resources hold no
+      # state and removing one only stops a Secret being refreshed.
+      prune: true
+    syncOptions:
+      - CreateNamespace=false
+    retry:
+      limit: 5
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 3m
+
+  ignoreDifferences:
+    # ESO writes sync status and the resource version it last read.
+    - group: external-secrets.io
+      kind: ExternalSecret
+      jsonPointers:
+        - /status

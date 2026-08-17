@@ -1,0 +1,71 @@
+# External Secrets Operator values.
+
+installCRDs: true
+
+# --- Workload identity ----------------------------------------------------
+#
+# THE SEED VALUE.
+#
+# Every other AWS identity in this platform arrives through the SSM handoff.
+# This one cannot: ESO is the component that reads the handoff, so it must
+# already hold an identity before it can read anything. There is no way to
+# bootstrap this through itself.
+#
+# Fill from:
+#   terraform -chdir=platform-infra/envs/dev output -raw external_secrets_role_arn
+#
+# This is the single manual value in the whole GitOps repo. Every bootstrap has
+# an irreducible seed somewhere; the goal is to have exactly one, and to have it
+# named rather than discovered during an incident.
+serviceAccount:
+  create: true
+  name: external-secrets
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/sandbox-dev-external-secrets
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+
+webhook:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+
+certController:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+
+serviceMonitor:
+  # Enabled once the Prometheus Operator exists.
+  enabled: false

@@ -1,0 +1,14 @@
+# Everything in this repository can create cluster-scoped resources and is
+# reachable from the `system` AppProject. That is the permission model, and
+# review is what backs it — see docs/adr/0001-system-apps-repo-split.md.
+#
+# Tenant workloads live in platform-apps, under the restricted `apps` project,
+# and are reviewed by their own teams.
+
+* @Wasee3
+
+# The three files where a mistake takes the cluster down rather than degrading
+# a service. Called out separately so the diff is never skimmed.
+/projects/apps.yaml            @Wasee3
+/system/cilium/                @Wasee3
+/bootstrap/                    @Wasee3

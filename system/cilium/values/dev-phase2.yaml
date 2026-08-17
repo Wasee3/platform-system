@@ -1,0 +1,81 @@
+# PHASE 2 — Cilium as the sole CNI, with the service mesh enabled.
+#
+# Applied only after the six-step cutover in
+# docs/adr/0004-cilium-two-phase-cutover.md. Swapping this file in on its own,
+# without the platform-infra changes and the node recycle, breaks the cluster:
+# the VPC CNI and Cilium both claim /etc/cni/net.d, and kube-proxy and Cilium
+# both program service load balancing.
+#
+# Requires, in platform-infra/envs/dev/main.tf:
+#   enable_vpc_cni_addon   = false
+#   enable_kube_proxy_addon = false
+
+cni:
+  # Cilium owns /etc/cni/net.d and removes any other CNI config it finds.
+  exclusive: true
+
+# --- Datapath -------------------------------------------------------------
+#
+# Tunnel mode rather than ENI mode, deliberately.
+#
+# ENI mode gives pods routable VPC addresses, which is the more production-shaped
+# choice, but it requires Cilium to create and attach ENIs — meaning the node or
+# operator identity needs EC2 ENI permissions. platform-infra attaches
+# AmazonEKS_CNI_Policy to the node role only when enable_vpc_cni_addon is true,
+# so phase 2 would drop exactly the permissions ENI mode needs. Adopting ENI
+# mode therefore means a coordinated IAM change in platform-infra first.
+#
+# VXLAN needs no AWS permissions at all and no VPC address per pod. The cost is
+# ~50 bytes of encapsulation overhead per packet and pods not being directly
+# addressable from elsewhere in the VPC. For this platform, neither matters.
+routingMode: tunnel
+tunnelProtocol: vxlan
+
+ipam:
+  mode: cluster-pool
+  operator:
+    # Must not overlap the VPC CIDR (10.20.0.0/16 in envs/dev). An overlap here
+    # produces intermittent, extremely confusing routing failures rather than a
+    # clean error.
+    clusterPoolIPv4PodCIDRList:
+      - 10.100.0.0/16
+    clusterPoolIPv4MaskSize: 24
+
+enableIPv4Masquerade: true
+bpf:
+  # Masquerade in eBPF rather than iptables. This is the change that removes the
+  # iptables dataplane from the egress path.
+  masquerade: true
+
+# --- kube-proxy replacement ----------------------------------------------
+
+kubeProxyReplacement: true
+
+# Mandatory once kube-proxy is gone. Cilium has to reach the API server to
+# program services, and it cannot use the kubernetes.default ClusterIP to do it,
+# because that ClusterIP is itself a service that Cilium has not programmed yet.
+#
+# Value comes from: terraform -chdir=envs/dev output -raw cluster_endpoint
+# (strip the https:// prefix). It is a public, non-secret, stable per-cluster
+# value, which is why it is a literal here rather than an ExternalSecret —
+# External Secrets cannot start without working cluster networking, so sourcing
+# it that way would be circular.
+k8sServiceHost: REPLACE-ME.gr7.me-central-1.eks.amazonaws.com
+k8sServicePort: 443
+
+# --- Service mesh ---------------------------------------------------------
+
+l7Proxy: true
+
+gatewayAPI:
+  # Requires kubeProxyReplacement and l7Proxy, both set above. Also requires the
+  # Gateway API CRDs, installed at sync-wave -100.
+  enabled: true
+  # Needed for gRPC over HTTP/2 through a Gateway, which GRPCRoute depends on.
+  enableAlpn: true
+  enableAppProtocol: true
+
+# Cilium's Ingress controller is left off. Gateway API supersedes Ingress, and
+# running both means two controllers competing to program the same Envoy.
+ingressController:
+  enabled: false

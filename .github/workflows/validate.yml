@@ -1,0 +1,73 @@
+name: validate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: render / invariants / schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.18.3
+
+      - name: Install kustomize
+        run: |
+          curl -sSL "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+          sudo mv kustomize /usr/local/bin/
+
+      - name: Install kubeconform
+        run: |
+          curl -sSL -o /tmp/kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz
+          tar -xzf /tmp/kubeconform.tar.gz -C /tmp
+          sudo mv /tmp/kubeconform /usr/local/bin/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install --quiet pyyaml
+
+      # The structural invariants. These run first and without network access,
+      # because they are the checks most likely to catch a genuine mistake and
+      # the ones that should fail fastest.
+      - name: Structural invariants
+        run: make check
+
+      - name: Render all charts
+        run: make render
+
+      # -ignore-missing-schemas because Cilium, ArgoCD and ESO CRs have no
+      # schema in the default catalogue. The CRDs-catalog location covers most;
+      # what remains unvalidated is reported in the summary rather than passed
+      # over silently.
+      - name: Schema validation
+        run: make validate
+
+      - name: Shell and YAML lint
+        run: make lint
+
+      # Surfaces the phase 1 -> phase 2 delta on every PR, so a change to either
+      # values file shows its blast radius in the diff rather than at cutover.
+      - name: Cilium phase diff
+        run: |
+          {
+            echo '### Cilium phase 1 → phase 2 config delta'
+            echo '```diff'
+            make phase-diff 2>/dev/null | tail -n +3
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

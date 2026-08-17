@@ -1,0 +1,80 @@
+# ---------------------------------------------------------------------------
+# Cilium — wave -90. The CNI, and in phase 2 the service mesh dataplane.
+#
+# This is the most dangerous Application in the repository. ArgoCD runs on the
+# pod network that Cilium provides, so a destructive reconcile here severs
+# ArgoCD's own connectivity and recovery is a manual `helm install` against a
+# cluster whose pods cannot reach each other.
+#
+# Consequently: prune is off, and the values are split across a base file and a
+# phase file so that the CNI cutover is a reviewable one-line change of
+# valueFiles rather than an edit buried in a large values document.
+#
+# See docs/adr/0003-argocd-managing-its-own-cni.md
+#     docs/adr/0004-cilium-two-phase-cutover.md
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cilium
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-90"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  # Multi-source: the chart comes from upstream, the values from this repo.
+  # Keeps the chart version pinned and auditable while values stay reviewable
+  # here rather than inline in this manifest.
+  sources:
+    - repoURL: https://helm.cilium.io
+      chart: cilium
+      targetRevision: 1.20.0
+      helm:
+        releaseName: cilium
+        valueFiles:
+          - $values/system/cilium/values/base.yaml
+          # PHASE CUTOVER: swap dev-phase1 for dev-phase2 here, in lockstep with
+          # setting enable_vpc_cni_addon and enable_kube_proxy_addon to false in
+          # platform-infra. Read ADR-0004 before doing so — the ordering is what
+          # makes it non-disruptive, and this line is only step 4 of 6.
+          - $values/system/cilium/values/dev-phase1.yaml
+
+    - repoURL: https://github.com/Wasee3/platform-system.git
+      targetRevision: main
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+
+  syncPolicy:
+    automated:
+      # Drift correction is wanted: a hand-edited DaemonSet on a Friday should
+      # not survive the weekend.
+      selfHeal: true
+      # Asserted by scripts/check-invariants.sh. See the header above.
+      prune: false
+    syncOptions:
+      - ServerSideApply=true
+      - CreateNamespace=false
+    retry:
+      limit: 5
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m
+
+  ignoreDifferences:
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      jsonPointers:
+        - /status
+    # cilium-operator writes its own leader-election and status fields.
+    - group: ""
+      kind: ConfigMap
+      name: cilium-config
+      jsonPointers:
+        - /data/cluster-id

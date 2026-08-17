@@ -1,0 +1,64 @@
+# ---------------------------------------------------------------------------
+# External Secrets Operator — wave -50.
+#
+# The consumer end of the platform-infra handoff contract. Terraform writes
+# identifiers to /platform/<env>/* in SSM; ESO reads them and projects them into
+# Kubernetes as ConfigMaps and Secrets that ordinary manifests reference.
+# Neither repository touches the other's state.
+#
+# See platform-infra/docs/adr/0003-ssm-parameter-handoff.md
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: external-secrets
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-50"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  sources:
+    - repoURL: https://charts.external-secrets.io
+      chart: external-secrets
+      targetRevision: 2.9.0
+      helm:
+        releaseName: external-secrets
+        valueFiles:
+          - $values/system/external-secrets/values/base.yaml
+
+    - repoURL: https://github.com/Wasee3/platform-system.git
+      targetRevision: main
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-secrets
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      - ServerSideApply=true
+      # This namespace is not created by anything earlier in the wave order.
+      - CreateNamespace=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m
+
+  ignoreDifferences:
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      jsonPointers:
+        - /status
+    # The operator injects its webhook CA bundle at runtime.
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle

@@ -1,0 +1,77 @@
+# ---------------------------------------------------------------------------
+# The app-of-apps roots. Applied once, by hand, after ArgoCD is installed.
+#
+# Two roots rather than one, because they are discovered differently: system
+# components live in per-component directories with values alongside them, while
+# registrations are flat Application manifests. Expressing both with one include
+# glob is possible and unreadable.
+#
+# Everything after this point is a git commit.
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root-system
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-200"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  source:
+    repoURL: https://github.com/Wasee3/platform-system.git
+    targetRevision: main
+    path: system
+    directory:
+      recurse: true
+      # Only the Application manifests. Without this, ArgoCD would also try to
+      # apply system/*/values/*.yaml as Kubernetes objects and fail on every one
+      # of them — Helm values are not manifests.
+      include: '*/app.yaml'
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      # A child Application removed from git should stop being managed, but
+      # pruning the Application object cascades to the workloads it manages —
+      # including Cilium. Removal here is deliberate and manual.
+      prune: false
+    syncOptions:
+      - CreateNamespace=false
+
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root-registrations
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-200"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  source:
+    repoURL: https://github.com/Wasee3/platform-system.git
+    targetRevision: main
+    path: registrations
+    directory:
+      recurse: false
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      - CreateNamespace=false

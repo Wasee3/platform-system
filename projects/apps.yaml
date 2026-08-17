@@ -1,0 +1,64 @@
+# ---------------------------------------------------------------------------
+# The "apps" project: tenant workloads.
+#
+# This file is small, and it is most of the reason the system and apps
+# repositories are separate. In a single repository the boundary between
+# "platform may create a ClusterRole" and "an app team may not" can only be a
+# convention enforced in review. Here it is enforced by the ArgoCD API server:
+# a manifest carrying a cluster-scoped resource is REJECTED AT SYNC TIME, and
+# the Application reports the violation rather than applying it.
+#
+# See docs/adr/0001-system-apps-repo-split.md.
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: apps
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Tenant application workloads. Namespaced resources only.
+
+  sourceRepos:
+    - https://github.com/Wasee3/platform-apps.git
+
+  # Explicitly enumerated. A wildcard here would let a workload target argocd,
+  # kube-system, or external-secrets and edit the components meant to govern it.
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: demo-bookinfo
+    - server: https://kubernetes.default.svc
+      namespace: greenlight
+
+  # Empty list = no cluster-scoped resource of any kind may be created.
+  # ClusterRole, ClusterRoleBinding, CustomResourceDefinition, Namespace,
+  # ValidatingWebhookConfiguration, PriorityClass, StorageClass — all denied.
+  # scripts/check-invariants.sh asserts this stays empty, because a regression
+  # here is silent: everything keeps working, the boundary just stops existing.
+  clusterResourceWhitelist: []
+
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'
+
+  # Namespaced, but still platform concerns. A tenant raising its own
+  # ResourceQuota or granting itself RBAC defeats the point of the quota and the
+  # role. NetworkPolicy is listed because Cilium enforces the platform's
+  # baseline policy, and a tenant-authored allow-all would undercut it.
+  namespaceResourceBlacklist:
+    - group: ''
+      kind: ResourceQuota
+    - group: ''
+      kind: LimitRange
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: cilium.io
+      kind: CiliumNetworkPolicy
+
+  orphanedResources:
+    warn: true

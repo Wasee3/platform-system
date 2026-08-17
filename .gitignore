@@ -1,0 +1,17 @@
+# Rendered chart output. Regenerate with `make render`.
+.render/
+
+# Helm working files
+charts/
+*.tgz
+
+# Never commit a kubeconfig — it is a credential.
+kubeconfig
+*.kubeconfig
+.kube/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

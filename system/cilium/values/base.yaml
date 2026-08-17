@@ -1,0 +1,101 @@
+# Cilium values common to every phase and environment.
+# Phase- and cluster-specific settings live in dev-phase1.yaml / dev-phase2.yaml.
+
+cluster:
+  name: sandbox-dev
+  # Distinct per cluster. Cilium encodes this into security identities, and two
+  # clusters sharing an ID cannot later be joined into a ClusterMesh.
+  id: 1
+
+# Restart agent and operator pods automatically when their ConfigMap changes.
+# Without these, a values change applies to the ConfigMap and then waits for
+# something to bounce the pods — so the cluster runs a config nobody is looking at.
+rollOutCiliumPods: true
+operator:
+  rollOutPods: true
+  # Two replicas so an operator restart does not stall IPAM or the Gateway API
+  # controller. The system node group runs two nodes, so this schedules.
+  replicas: 2
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: false
+  # The system node group is tainted; the operator is a platform controller and
+  # belongs there.
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    # No CPU limit deliberately: throttling the datapath agent degrades
+    # networking for every pod on the node. Memory is capped because a leak
+    # should kill the agent and restart it, not the node.
+    memory: 1Gi
+
+# --- Observability --------------------------------------------------------
+
+hubble:
+  enabled: true
+
+  relay:
+    enabled: true
+    rollOutPods: true
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+
+  ui:
+    enabled: true
+    rollOutPods: true
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    # No ingress here. The UI is reached with `cilium hubble ui`, which
+    # port-forwards. Exposing an unauthenticated flow-inspection console that
+    # shows every request in the cluster needs an authenticating proxy in front
+    # of it, and that does not exist yet.
+    ingress:
+      enabled: false
+
+  metrics:
+    # httpV2 is the one that matters once the service mesh is on: it produces
+    # per-request L7 metrics with method, path and status, which is what makes a
+    # denied request visible as a 403 rather than as a missing flow.
+    enabled:
+      - dns
+      - drop
+      - tcp
+      - flow
+      - port-distribution
+      - icmp
+      - httpV2:exemplars=true;labelsContext=source_ip,source_namespace,source_workload,destination_ip,destination_namespace,destination_workload,traffic_direction
+
+# ServiceMonitors are disabled until the Prometheus Operator is installed —
+# creating them first produces Applications that are permanently OutOfSync
+# against a CRD that does not exist.
+prometheus:
+  enabled: true
+  serviceMonitor:
+    enabled: false

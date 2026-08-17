@@ -1,0 +1,70 @@
+# ---------------------------------------------------------------------------
+# ArgoCD managing itself — wave -60.
+#
+# ArgoCD is installed imperatively once from bootstrap/argocd, then this
+# Application adopts those resources so that subsequent changes are commits
+# rather than kubectl. See docs/bootstrap.md.
+#
+# The adoption is the interesting part: on first sync ArgoCD reconciles its own
+# Deployment, which means the controller can restart itself mid-sync. That is
+# expected and self-correcting — the new pod resumes the sync — but it is why
+# selfHeal is on and prune is off. A prune here can delete the ServiceAccount
+# the controller is authenticating with, and there is no way back in.
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-60"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  sources:
+    - repoURL: https://argoproj.github.io/argo-helm
+      chart: argo-cd
+      targetRevision: 10.3.3
+      helm:
+        releaseName: argocd
+        valueFiles:
+          - $values/system/argocd/values/base.yaml
+
+    - repoURL: https://github.com/Wasee3/platform-system.git
+      targetRevision: main
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      # The Application and ApplicationSet CRDs are large enough to exceed the
+      # client-side apply annotation limit, same as the Gateway API CRDs.
+      - ServerSideApply=true
+      - CreateNamespace=false
+    retry:
+      limit: 5
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m
+
+  ignoreDifferences:
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      jsonPointers:
+        - /status
+    # The server rotates its own signing key and writes it back into this
+    # Secret. Reconciling it would invalidate every session on each sync.
+    - group: ""
+      kind: Secret
+      name: argocd-secret
+      jsonPointers:
+        - /data
