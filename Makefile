@@ -53,7 +53,8 @@ KUBECONFORM_SCHEMAS := \
 AUTHORED := projects/ registrations/ bootstrap/root-app.yaml \
 	system/gateway-api-crds/app.yaml system/cilium/app.yaml \
 	system/argocd/app.yaml system/external-secrets/app.yaml \
-	system/handoff/app.yaml system/handoff/manifests/
+	system/handoff/app.yaml system/handoff/manifests/ \
+	system/tenants/app.yaml system/tenants/manifests/
 
 .PHONY: validate-authored
 validate-authored: ## Schema-validate the manifests in this repo (the ones we wrote)

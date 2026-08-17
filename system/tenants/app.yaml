@@ -1,0 +1,51 @@
+# ---------------------------------------------------------------------------
+# Tenant namespaces — wave -20.
+#
+# This Application exists because of the boundary in ADR-0001, and it is worth
+# understanding why rather than treating it as bookkeeping.
+#
+# The `apps` AppProject has an empty clusterResourceWhitelist. A Namespace is a
+# cluster-scoped resource. Therefore platform-apps CANNOT create the namespace
+# its own workloads run in — ArgoCD refuses it.
+#
+# That is the correct outcome, not an obstacle to route around. Tenant
+# onboarding is a platform decision: it is where the resource quota, the limit
+# range, and later the NetworkPolicy baseline and the PodSecurity level are
+# fixed. Making it a pull request against this repository means a platform
+# engineer reviews the blast radius a new tenant is being granted, once, at the
+# point it is granted.
+#
+# The alternative — CreateNamespace=true on the tenant's own Application — hands
+# namespace creation to whoever can merge in the workload repository, and takes
+# the quota with it.
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenants
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  source:
+    repoURL: https://github.com/Wasee3/platform-system.git
+    targetRevision: main
+    path: system/tenants/manifests
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      # Deliberately off. Pruning a Namespace deletes every workload inside it,
+      # and a tenant's namespace disappearing because a line was removed from a
+      # kustomization is not a recoverable accident. Offboarding is manual.
+      prune: false
+    syncOptions:
+      - CreateNamespace=false

@@ -48,6 +48,12 @@ In a single repository that boundary can only be a convention. Here it is a
 five-line file, [`projects/apps.yaml`](projects/apps.yaml), and
 `scripts/check-invariants.py` fails the build if anyone widens it.
 
+It also has a consequence worth seeing: a `Namespace` is cluster-scoped, so
+`platform-apps` **cannot create the namespace its own workloads run in**. That
+is the right outcome. Tenant onboarding lands in
+[`system/tenants/`](system/tenants/) — a namespace plus its `ResourceQuota`,
+`LimitRange` and Pod Security labels, reviewed once, here.
+
 ## What gets installed
 
 | Wave | Component | Version | Notes |
@@ -58,6 +64,7 @@ five-line file, [`projects/apps.yaml`](projects/apps.yaml), and
 | -60 | ArgoCD | chart 10.3.3 (v3.5.1) | adopts the bootstrap install |
 | -50 | External Secrets Operator | 2.9.0 | consumes the SSM handoff |
 | -40 | `ClusterSecretStore` + `ExternalSecret`s | — | reads `/platform/dev/*` |
+| -20 | tenant namespaces | — | quota, limits, Pod Security. Prune off |
 | 10 | `platform-apps` registration | — | under the restricted project |
 
 Each wave is a hard dependency, not a preference —
@@ -130,8 +137,8 @@ and the property you believed you had is simply gone.
 
 Written and statically validated:
 
-- all three charts render (170 objects), the kustomization builds
-- 15/15 authored manifests pass `kubeconform -strict` against real CRD schemas,
+- all three charts render (170 objects), both kustomizations build
+- 20/20 authored manifests pass `kubeconform -strict` against real CRD schemas,
   nothing skipped
 - 142/142 schema-known objects in the rendered output valid, 0 invalid
 - all 7 structural invariants hold, and each was verified to actually fail when
@@ -145,5 +152,7 @@ Not here yet, and not needed to install ArgoCD and Cilium: cert-manager, the
 Karpenter controller and its `NodePool`/`EC2NodeClass`, Kyverno, the
 Prometheus/Grafana/Loki stack, and the AWS Load Balancer Controller.
 
-`platform-apps` does not exist yet. The registration Application points at it and
-will report `Missing` until it does — which is correct behaviour, not a failure.
+`platform-apps` now exists and holds Bookinfo, running under Cilium with no
+sidecars. It **requires phase 2** — the `cilium` GatewayClass is only registered
+when `gatewayAPI.enabled=true`, so on a phase-1 cluster that Application syncs
+successfully and the Gateway simply never gets an address.

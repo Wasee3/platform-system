@@ -1,0 +1,80 @@
+# Tenant: demo-bookinfo
+#
+# Istio's Bookinfo sample, run under Cilium with no sidecars. The workloads live
+# in platform-apps; this file grants the namespace they run in and bounds what
+# they can consume.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo-bookinfo
+  labels:
+    app.kubernetes.io/part-of: platform-system
+    platform.internal/tenant: demo-bookinfo
+
+    # Enforce `baseline`, audit and warn at `restricted`.
+    #
+    # Not `restricted` enforced: upstream Bookinfo sets no securityContext, so
+    # it lacks runAsNonRoot, the seccompProfile, and the capability drop that
+    # `restricted` requires — enforcing it would reject every pod. Auditing at
+    # `restricted` records the gap without breaking the demo, which is the
+    # honest position for a vendored third-party manifest.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+
+    # Explicitly NOT istio-injection. There is no Istio in this cluster and no
+    # sidecar in these pods; Cilium's per-node Envoy does the L7 work. The label
+    # is called out by its absence because "Bookinfo without istio-injection" is
+    # the single most surprising thing about this deployment.
+
+---
+# Sized for six pods, three of which are Java/Tomcat. The ceiling is what stops
+# a runaway tenant consuming the cluster, not a prediction of normal use.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: demo-bookinfo
+  namespace: demo-bookinfo
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    # limits.cpu is 6, not 4. Bookinfo's six pods burst to 3.75 between them,
+    # which is 94% of a 4-CPU ceiling — enough that adding one sidecar-free
+    # workload, or a second replica of anything, starts failing admission with
+    # an error about the quota rather than about the change. Limits are a
+    # burst ceiling, not a reservation, so the headroom costs nothing.
+    limits.cpu: "6"
+    limits.memory: 8Gi
+    pods: "20"
+    services: "10"
+    # LoadBalancer Services provision real, billable AWS load balancers. Ingress
+    # goes through the shared Gateway; a tenant should not be able to conjure an
+    # NLB by committing a Service.
+    services.loadbalancers: "0"
+    persistentvolumeclaims: "4"
+
+---
+# A ResourceQuota on requests.* rejects any pod that does not set them. Without
+# a LimitRange supplying defaults, every workload in this namespace would have
+# to specify resources explicitly or fail to schedule with an error that names
+# the quota rather than the omission.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: demo-bookinfo
+  namespace: demo-bookinfo
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      max:
+        cpu: "2"
+        memory: 2Gi
