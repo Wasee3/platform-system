@@ -1,6 +1,8 @@
 SHELL := /bin/bash
 
 CILIUM_VERSION  := 1.20.0
+OTELCOL_VERSION := 0.170.0
+JAEGER_VERSION  := 4.12.0
 ARGOCD_VERSION  := 10.3.3
 ESO_VERSION     := 2.9.0
 RENDER_DIR      := .render
@@ -17,6 +19,8 @@ repos: ## Add and refresh the upstream chart repositories
 	@helm repo add cilium https://helm.cilium.io >/dev/null
 	@helm repo add argo https://argoproj.github.io/argo-helm >/dev/null
 	@helm repo add external-secrets https://charts.external-secrets.io >/dev/null
+	@helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts >/dev/null
+	@helm repo add jaegertracing https://jaegertracing.github.io/helm-charts >/dev/null
 	@helm repo update >/dev/null
 	@echo "chart repositories up to date"
 
@@ -38,6 +42,15 @@ render: repos ## Render every chart and kustomization into .render/
 	@helm template external-secrets external-secrets/external-secrets --version $(ESO_VERSION) \
 		-n external-secrets \
 		-f system/external-secrets/values/base.yaml > $(RENDER_DIR)/external-secrets.yaml
+	@echo "==> otel-collector"
+	@helm template otel-collector open-telemetry/opentelemetry-collector --version $(OTELCOL_VERSION) \
+		-n platform-observability \
+		-f system/otel-collector/values/base.yaml > $(RENDER_DIR)/otel-collector.yaml
+	@echo "==> jaeger"
+	@helm template jaeger jaegertracing/jaeger --version $(JAEGER_VERSION) -n platform-observability \
+		-f system/jaeger/values/base.yaml > $(RENDER_DIR)/jaeger.yaml
+	@echo "==> tenants (kustomize)"
+	@kustomize build system/tenants/manifests > $(RENDER_DIR)/tenants.yaml
 	@echo "==> handoff (kustomize)"
 	@kustomize build system/handoff/manifests > $(RENDER_DIR)/handoff.yaml
 	@echo "rendered $$(grep -ch '^kind:' $(RENDER_DIR)/*.yaml | paste -sd+ | bc) objects into $(RENDER_DIR)/"
@@ -54,7 +67,8 @@ AUTHORED := projects/ registrations/ bootstrap/root-app.yaml \
 	system/gateway-api-crds/app.yaml system/cilium/app.yaml \
 	system/argocd/app.yaml system/external-secrets/app.yaml \
 	system/handoff/app.yaml system/handoff/manifests/ \
-	system/tenants/app.yaml system/tenants/manifests/
+	system/tenants/app.yaml system/tenants/manifests/ \
+	system/otel-collector/app.yaml system/jaeger/app.yaml
 
 .PHONY: validate-authored
 validate-authored: ## Schema-validate the manifests in this repo (the ones we wrote)

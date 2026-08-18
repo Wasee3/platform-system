@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------------------
+# Jaeger — wave -35. Trace backend for the platform.
+#
+# Installed here rather than as part of a workload because a trace backend is
+# shared infrastructure: every tenant sends to it, and no tenant should be able
+# to reconfigure or delete it. The OpenTelemetry demo bundles its own Jaeger;
+# that copy is disabled in platform-apps and pointed here instead.
+#
+# Earlier wave than the collector, so the collector's export target exists
+# before it starts trying to reach it. Not strictly required — the collector
+# retries — but it avoids a few minutes of export errors on every bootstrap.
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: jaeger
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-35"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  sources:
+    - repoURL: https://jaegertracing.github.io/helm-charts
+      chart: jaeger
+      targetRevision: 4.12.0
+      helm:
+        releaseName: jaeger
+        valueFiles:
+          - $values/system/jaeger/values/base.yaml
+
+    - repoURL: https://github.com/Wasee3/platform-system.git
+      targetRevision: main
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-observability
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      - ServerSideApply=true
+      - CreateNamespace=true

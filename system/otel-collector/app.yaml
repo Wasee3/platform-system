@@ -1,0 +1,54 @@
+# ---------------------------------------------------------------------------
+# OpenTelemetry Collector — wave -30. The platform's telemetry pipeline.
+#
+# THIS COMPONENT IS HERE BECAUSE OF THE BOUNDARY, NOT BY PREFERENCE.
+#
+# The OpenTelemetry demo chart bundles its own collector. Deploying that from
+# platform-apps fails: the collector's k8sattributes processor reads pods and
+# namespaces cluster-wide, so the chart creates a ClusterRole and
+# ClusterRoleBinding — and the `apps` AppProject has an empty
+# clusterResourceWhitelist, so ArgoCD rejects them at sync time.
+#
+# That rejection is correct. A component with cluster-wide read access to pod
+# metadata across every namespace is platform infrastructure, not a tenant
+# workload. It belongs here, where a platform engineer reviews it, and tenants
+# send to it rather than each shipping their own.
+#
+# See docs/adr/0005-telemetry-pipeline-is-platform.md
+# ---------------------------------------------------------------------------
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: otel-collector
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-30"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: system
+
+  sources:
+    - repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+      chart: opentelemetry-collector
+      targetRevision: 0.170.0
+      helm:
+        releaseName: otel-collector
+        valueFiles:
+          - $values/system/otel-collector/values/base.yaml
+
+    - repoURL: https://github.com/Wasee3/platform-system.git
+      targetRevision: main
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-observability
+
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      - ServerSideApply=true
+      - CreateNamespace=true

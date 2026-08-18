@@ -23,21 +23,26 @@ spec:
   sourceRepos:
     - https://github.com/Wasee3/platform-apps.git
 
-    # Argo CD's own examples repository, for the guestbook sample.
+    # The OpenTelemetry Helm repository, for the Astronomy Shop demo.
     #
     # A third-party source in a tenant project is a real widening and is listed
     # here rather than waved through: anything reachable from this repo can be
     # deployed into the namespaces below. It is acceptable only because the
-    # Application pins an exact commit rather than HEAD, so an upstream merge
-    # cannot reach this cluster without a commit in platform-apps. Remove this
-    # entry when the sample is no longer wanted.
-    - https://github.com/argoproj/argocd-example-apps.git
+    # Application pins an exact chart version rather than tracking latest, so an
+    # upstream release cannot reach this cluster without a commit in
+    # platform-apps. Remove this entry when the sample is no longer wanted.
+    #
+    # Note what this does NOT grant: the demo chart also wants ClusterRoles for
+    # its bundled collector, Prometheus and Grafana. clusterResourceWhitelist
+    # below is empty, so those are refused at sync — which is why the collector
+    # was moved into platform-system. See ADR-0005.
+    - https://open-telemetry.github.io/opentelemetry-helm-charts
 
   # Explicitly enumerated. A wildcard here would let a workload target argocd,
   # kube-system, or external-secrets and edit the components meant to govern it.
   destinations:
     - server: https://kubernetes.default.svc
-      namespace: demo-guestbook
+      namespace: demo-otel
     - server: https://kubernetes.default.svc
       namespace: greenlight
 

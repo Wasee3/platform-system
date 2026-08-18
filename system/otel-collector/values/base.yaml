@@ -1,0 +1,130 @@
+# The platform's shared OTLP ingestion point.
+#
+# Gateway mode: one Deployment that every tenant sends to, rather than an agent
+# DaemonSet on every node. A DaemonSet is the right choice when collecting host
+# metrics and container logs off the node; this collector's job is to receive
+# OTLP from applications, enrich it, and forward it, which does not need to run
+# everywhere.
+
+mode: deployment
+replicaCount: 2
+
+image:
+  repository: otel/opentelemetry-collector-contrib
+
+# The chart adds a preset that mounts host paths and reads node-level data;
+# none of that applies to a gateway.
+presets:
+  logsCollection:
+    enabled: false
+  hostMetrics:
+    enabled: false
+  kubernetesAttributes:
+    # NOT the preset. The preset creates the RBAC *and* injects its own
+    # processor config, which then conflicts with the explicit pipeline below.
+    # RBAC is requested directly via clusterRole further down.
+    enabled: false
+
+# The reason this component lives in platform-system rather than platform-apps.
+# k8sattributes reads pods and namespaces across the whole cluster to turn an
+# IP address into a workload name — which is cluster-scoped RBAC, which the
+# `apps` AppProject forbids outright.
+clusterRole:
+  create: true
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "namespaces", "nodes"]
+      verbs: ["get", "watch", "list"]
+    - apiGroups: ["apps"]
+      resources: ["replicasets"]
+      verbs: ["get", "watch", "list"]
+
+config:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+  processors:
+    # Turns "10.100.3.42" into a pod, namespace, deployment and node. Without
+    # it a trace shows IP addresses, which is close to useless once pods have
+    # been rescheduled.
+    # Note: the chart normalises this key to `k8s_attributes` in the rendered
+    # ConfigMap, in both the definition and the pipeline reference. The config
+    # below survives the rename intact — verified against the rendered output.
+    k8sattributes:
+      auth_type: serviceAccount
+      passthrough: false
+      extract:
+        metadata:
+          - k8s.namespace.name
+          - k8s.pod.name
+          - k8s.deployment.name
+          - k8s.node.name
+      pod_association:
+        - sources:
+            - from: resource_attribute
+              name: k8s.pod.ip
+        - sources:
+            - from: connection
+
+    # Bounds memory before the batcher does. Without it a burst of spans from a
+    # load generator OOMKills the collector, which drops telemetry from every
+    # tenant at once — the failure mode that makes a shared gateway risky.
+    memory_limiter:
+      check_interval: 1s
+      limit_percentage: 80
+      spike_limit_percentage: 25
+
+    batch:
+      timeout: 5s
+      send_batch_size: 1024
+
+  exporters:
+    otlp/jaeger:
+      # The Jaeger Application at wave -35, same namespace. Jaeger 2.x accepts
+      # OTLP directly, so no jaeger-specific exporter is needed.
+      endpoint: jaeger:4317
+      tls:
+        insecure: true
+
+  service:
+    pipelines:
+      traces:
+        receivers: [otlp]
+        # memory_limiter must come FIRST. Placed after the batcher it can only
+        # refuse work that has already been buffered, which is exactly when the
+        # memory has already been spent.
+        processors: [memory_limiter, k8sattributes, batch]
+        exporters: [otlp/jaeger]
+      metrics:
+        receivers: [otlp]
+        processors: [memory_limiter, k8sattributes, batch]
+        # No metrics backend yet. Dropping them explicitly beats exporting to a
+        # backend that does not exist and filling the logs with retry errors.
+        exporters: []
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter, k8sattributes, batch]
+        exporters: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    # No CPU limit: throttling a telemetry gateway causes backpressure into
+    # every application sending to it.
+    memory: 512Mi
+
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+
+serviceMonitor:
+  enabled: false

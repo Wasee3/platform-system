@@ -19,8 +19,8 @@ degrading a service.
 │  platform-infra  │   │ platform-system  │   │  platform-apps   │
 │                  │   │   (this repo)    │   │                  │
 │  VPC, EKS, IAM   │   │  ArgoCD, Cilium  │   │  workloads       │
-│  Karpenter IAM   │──▶│  Gateway API     │──▶│  guestbook       │
-│  SSM handoff     │SSM│  External Secrets│reg│  greenlight-gin  │
+│  Karpenter IAM   │──▶│  Jaeger, ESO     │──▶│  (OTel demo)     │
+│  SSM handoff     │SSM│  OTel Collector  │reg│  Astronomy Shop  │
 │                  │   │                  │   │                  │
 │  quarterly       │   │  monthly         │   │  hourly          │
 │  blast: account  │   │  blast: cluster  │   │  blast: namespace│
@@ -48,11 +48,18 @@ In a single repository that boundary can only be a convention. Here it is a
 five-line file, [`projects/apps.yaml`](projects/apps.yaml), and
 `scripts/check-invariants.py` fails the build if anyone widens it.
 
-It also has a consequence worth seeing: a `Namespace` is cluster-scoped, so
-`platform-apps` **cannot create the namespace its own workloads run in**. That
-is the right outcome. Tenant onboarding lands in
-[`system/tenants/`](system/tenants/) — a namespace plus its `ResourceQuota`,
-`LimitRange` and Pod Security labels, reviewed once, here.
+The boundary has now forced a better design twice, which is the strongest thing
+that can be said for it:
+
+1. **Namespaces.** A `Namespace` is cluster-scoped, so `platform-apps` cannot
+   create the namespace its own workloads run in. Tenant onboarding lands in
+   [`system/tenants/`](system/tenants/) — a namespace plus its `ResourceQuota`,
+   `LimitRange` and Pod Security labels, reviewed once, here.
+2. **The telemetry pipeline.** The OpenTelemetry demo chart ships three
+   ClusterRoles — for its bundled collector, Prometheus and Grafana. ArgoCD
+   refuses them. A component with cluster-wide read access to every namespace's
+   pod metadata is platform infrastructure, so the collector moved here and
+   tenants send to it. [ADR-0005](docs/adr/0005-telemetry-pipeline-is-platform.md).
 
 ## What gets installed
 
@@ -64,6 +71,8 @@ is the right outcome. Tenant onboarding lands in
 | -60 | ArgoCD | chart 10.3.3 (v3.5.1) | adopts the bootstrap install |
 | -50 | External Secrets Operator | 2.9.0 | consumes the SSM handoff |
 | -40 | `ClusterSecretStore` + `ExternalSecret`s | — | reads `/platform/dev/*` |
+| -35 | Jaeger | 4.12.0 (v2.20.0) | all-in-one, in-memory. Not production |
+| -30 | OpenTelemetry Collector | 0.170.0 | shared OTLP gateway; holds the cluster RBAC tenants may not |
 | -20 | tenant namespaces | — | quota, limits, Pod Security. Prune off |
 | 10 | `platform-apps` registration | — | under the restricted project |
 
@@ -132,15 +141,18 @@ and the property you believed you had is simply gone.
   the network it runs on, and why prune is the only unsafe operation
 - [ADR-0004](docs/adr/0004-cilium-two-phase-cutover.md) — the two-phase Cilium
   cutover, why tunnel mode rather than ENI, and the node recycle procedure
+- [ADR-0005](docs/adr/0005-telemetry-pipeline-is-platform.md) — why the
+  OpenTelemetry Collector is a platform component and not part of the demo that
+  ships it
 
 ## Status
 
 Written and statically validated:
 
-- all three charts render (170 objects), both kustomizations build
-- 20/20 authored manifests pass `kubeconform -strict` against real CRD schemas,
+- all five charts render (182 objects), both kustomizations build
+- 22/22 authored manifests pass `kubeconform -strict` against real CRD schemas,
   nothing skipped
-- 142/142 schema-known objects in the rendered output valid, 0 invalid
+- 154/154 schema-known objects in the rendered output valid, 0 invalid
 - all 7 structural invariants hold, and each was verified to actually fail when
   violated
 
@@ -148,16 +160,23 @@ Written and statically validated:
 costs roughly $73/month for the EKS control plane before any node capacity. Every
 claim above is static; nothing here has been observed running.
 
-Not here yet, and not needed to install ArgoCD and Cilium: cert-manager, the
-Karpenter controller and its `NodePool`/`EC2NodeClass`, Kyverno, the
-Prometheus/Grafana/Loki stack, and the AWS Load Balancer Controller.
+### Blocker: there is nowhere for tenant workloads to run
 
-`platform-apps` now exists and holds Argo CD's guestbook sample, sourced
-directly from `argoproj/argocd-example-apps` at a pinned commit. It needs nothing
-from the service mesh, so it is deployable on a phase-1 cluster — which makes it
-the end-to-end proof that the bootstrap, the app-of-apps and the AppProject
-boundary all work, independent of the phase-2 cutover.
+The only capacity in `platform-infra/envs/dev` is the system node group —
+2 x m6i.large, tainted `CriticalAddonsOnly`, sized for platform controllers.
+Nothing in `platform-apps` tolerates that taint, and the **Karpenter controller
+is not installed** (only its IAM exists, in `platform-infra`).
 
-Sourcing it required adding that upstream repository to the `apps` project's
-`sourceRepos`. That widening is deliberate and is annotated where it happens, in
-[`projects/apps.yaml`](projects/apps.yaml).
+For the guestbook this was one Pending pod. For the Astronomy Shop it is a hard
+blocker: 26 containers asking for **2.6 CPU and 3.2 GiB** of requests, with no
+node they are permitted to land on. Installing Karpenter — the Helm release plus
+a `NodePool` and `EC2NodeClass`, consuming the IAM and SQS queue `platform-infra`
+already publishes to SSM — is the next thing this repo needs.
+
+Also not here, and not blocking: cert-manager, Kyverno, Prometheus, Grafana,
+Loki, and the AWS Load Balancer Controller.
+
+`platform-apps` holds the OpenTelemetry Astronomy Shop, sourced from the upstream
+Helm chart at a pinned version with every bundled backend disabled. It needs
+nothing from the service mesh, so it is deployable on a phase-1 cluster — once
+there is capacity for it.

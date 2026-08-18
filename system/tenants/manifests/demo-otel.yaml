@@ -1,0 +1,82 @@
+# Tenant: demo-otel
+#
+# The OpenTelemetry Astronomy Shop — 25 microservices in a dozen languages, all
+# OTel-instrumented. The workloads are sourced by platform-apps from the
+# upstream Helm chart; this file grants the namespace and bounds it.
+#
+# Sized from the rendered chart rather than guessed: 26 containers, of which
+# none set CPU requests or limits and all set memory limits. See the LimitRange
+# note below — the arithmetic only works because of it.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo-otel
+  labels:
+    app.kubernetes.io/part-of: platform-system
+    platform.internal/tenant: demo-otel
+
+    # Enforce `baseline`, audit and warn at `restricted`. The upstream demo
+    # images set no securityContext, so `restricted` enforced would reject every
+    # pod. Auditing records the gap without breaking the demo.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+
+---
+# Headroom over the measured footprint (2.6 cpu / 3.2 GiB requested,
+# 13 cpu / 5.4 GiB limited), so scaling a service or adding one does not need a
+# quota change.
+#
+# limits.cpu is large because 26 containers inherit the LimitRange's 500m
+# default and none declare their own. CPU limits are a burst ceiling rather
+# than a reservation, so this does not reserve 16 cores — but it is worth
+# knowing that this demo is capable of asking for them.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: demo-otel
+  namespace: demo-otel
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 6Gi
+    limits.cpu: "16"
+    limits.memory: 8Gi
+    pods: "40"
+    services: "30"
+    # Ingress goes through the shared Gateway. A tenant should not be able to
+    # conjure a billable NLB by committing a Service.
+    services.loadbalancers: "0"
+    persistentvolumeclaims: "4"
+
+---
+# Load-bearing, not a safety net.
+#
+# Not one of the 26 containers in the upstream chart sets a CPU request, and a
+# ResourceQuota on requests.* makes them mandatory — without these defaults
+# every pod in this namespace is rejected at admission with an error naming the
+# quota rather than the omission. platform-apps sources the chart from upstream
+# and does not patch it, so this LimitRange is the only thing supplying them.
+#
+# `max` is 1Gi because the largest memory limit in the chart is 700Mi
+# (opensearch and kafka, the two heaviest, are disabled). Raising a component
+# past 1Gi will be refused here, deliberately — it should be a conversation.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: demo-otel
+  namespace: demo-otel
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      max:
+        cpu: "2"
+        memory: 1Gi

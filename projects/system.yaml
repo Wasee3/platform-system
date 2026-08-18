@@ -28,6 +28,8 @@ spec:
     - https://argoproj.github.io/argo-helm
     - https://charts.external-secrets.io
     - https://github.com/kubernetes-sigs/gateway-api
+    - https://open-telemetry.github.io/opentelemetry-helm-charts
+    - https://jaegertracing.github.io/helm-charts
 
   destinations:
     - server: https://kubernetes.default.svc

@@ -1,0 +1,49 @@
+# Jaeger, all-in-one, in-memory storage.
+#
+# DELIBERATELY NOT PRODUCTION. All-in-one runs collector, query and storage in a
+# single pod, and memory storage means every trace is lost when that pod
+# restarts. That is the right trade for a platform demonstrating a telemetry
+# pipeline and the wrong one the moment anybody relies on a trace older than the
+# current pod. Production needs the distributed topology with Cassandra or
+# Elasticsearch behind it, which is a real capacity decision, not a values flip.
+
+provisionDataStore:
+  # No Cassandra. The chart provisions a StatefulSet by default, which is a
+  # large amount of storage for something holding demo traces.
+  cassandra: false
+  elasticsearch: false
+  kafka: false
+
+storage:
+  type: memory
+
+allInOne:
+  enabled: true
+
+  extraEnv:
+    # Bound the ring buffer. Without a cap the all-in-one pod grows until it is
+    # OOMKilled, which loses every trace at the least convenient moment.
+    - name: MEMORY_MAX_TRACES
+      value: "50000"
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+
+# The distributed components are replaced by allInOne; leaving them enabled
+# would create a second collector competing for the same storage.
+agent:
+  enabled: false
+collector:
+  enabled: false
+query:
+  enabled: false
