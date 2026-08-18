@@ -4,7 +4,7 @@ kind: Kustomization
 # One file per tenant. Onboarding is a new file plus a line here, reviewed by
 # whoever owns this repository.
 resources:
-  - demo-bookinfo.yaml
+  - demo-guestbook.yaml
 
 labels:
   - includeSelectors: false

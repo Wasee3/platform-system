@@ -19,7 +19,7 @@ degrading a service.
 │  platform-infra  │   │ platform-system  │   │  platform-apps   │
 │                  │   │   (this repo)    │   │                  │
 │  VPC, EKS, IAM   │   │  ArgoCD, Cilium  │   │  workloads       │
-│  Karpenter IAM   │──▶│  Gateway API     │──▶│  Bookinfo        │
+│  Karpenter IAM   │──▶│  Gateway API     │──▶│  guestbook       │
 │  SSM handoff     │SSM│  External Secrets│reg│  greenlight-gin  │
 │                  │   │                  │   │                  │
 │  quarterly       │   │  monthly         │   │  hourly          │
@@ -152,7 +152,12 @@ Not here yet, and not needed to install ArgoCD and Cilium: cert-manager, the
 Karpenter controller and its `NodePool`/`EC2NodeClass`, Kyverno, the
 Prometheus/Grafana/Loki stack, and the AWS Load Balancer Controller.
 
-`platform-apps` now exists and holds Bookinfo, running under Cilium with no
-sidecars. It **requires phase 2** — the `cilium` GatewayClass is only registered
-when `gatewayAPI.enabled=true`, so on a phase-1 cluster that Application syncs
-successfully and the Gateway simply never gets an address.
+`platform-apps` now exists and holds Argo CD's guestbook sample, sourced
+directly from `argoproj/argocd-example-apps` at a pinned commit. It needs nothing
+from the service mesh, so it is deployable on a phase-1 cluster — which makes it
+the end-to-end proof that the bootstrap, the app-of-apps and the AppProject
+boundary all work, independent of the phase-2 cutover.
+
+Sourcing it required adding that upstream repository to the `apps` project's
+`sourceRepos`. That widening is deliberate and is annotated where it happens, in
+[`projects/apps.yaml`](projects/apps.yaml).

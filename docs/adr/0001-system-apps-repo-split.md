@@ -37,8 +37,8 @@ repository cannot reproduce. Two repositories mean two `AppProject`s:
 
 | | `system` | `apps` |
 |---|---|---|
-| `sourceRepos` | this repo + pinned chart repos | `platform-apps` only |
-| `destinations` | all namespaces | `demo-bookinfo`, `greenlight` |
+| `sourceRepos` | this repo + pinned chart repos | `platform-apps` + named upstreams |
+| `destinations` | all namespaces | `demo-guestbook`, `greenlight` |
 | `clusterResourceWhitelist` | `*` | **empty** |
 | prune | off | on |
 
@@ -53,7 +53,10 @@ prevent a merge with an approval from someone who did not read carefully.
 
 **`sourceRepos` closes the obvious hole.** Without it, a workload Application
 could simply declare `project: system` and inherit cluster-admin-equivalent
-permissions. Because the `system` project accepts manifests only from this
+permissions. Each entry added to the `apps` list is a deliberate widening — the
+Argo CD examples repository is there for the guestbook sample, annotated with
+its reasoning, and is acceptable only because that Application pins an exact
+commit rather than a branch. Because the `system` project accepts manifests only from this
 repository, that escalation requires a commit here, which requires review here.
 `scripts/check-invariants.py` asserts that every Application under
 `registrations/` uses the `apps` project, so the seam cannot be widened by
